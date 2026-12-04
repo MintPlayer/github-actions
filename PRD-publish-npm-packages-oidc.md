@@ -1,6 +1,7 @@
 # PRD — tokenless (OIDC) publishing and failure logging for `publish-npm-packages`
 
-**Status:** Draft. Spikes S1–S4 are open.
+**Status:** Draft. The decisions were grilled with the owner on 2026-12-04 (§11). Spikes S1, S2 and S4
+are open.
 **Author:** Pieterjan De Clippel
 **Date:** 2026-12-04
 **Repo:** `MintPlayer/github-actions`
@@ -20,13 +21,19 @@ The four steps in #14 stand. The investigation adds three things the issue does 
 
 1. **npm swallows every OIDC failure.** Its exchange code never throws, and it logs only at
    `verbose`/`silly` level (§5.3). A misconfigured tokenless publish therefore fails as a bare
-   `ENEEDAUTH`/`E404`, which is quieter than the expired token in #14. The action must say *why*
-   trusted publishing cannot work, both before publishing and at the failure itself.
+   `ENEEDAUTH`/`E404`, which is quieter than the expired token in #14. The action warns up front when
+   trusted publishing cannot work, and it attaches a hint naming the facts to check to every tokenless
+   failure.
 2. **npm's error may not reach `e.message` at all.** The bundled library keeps only npm's stderr, and
    it runs npm with `--json`. Spike S2 settles where the reason actually lands.
-3. **"Tag a release" has no machinery.** `publish.yml` cuts no tags. Wiring the existing
-   `version-tag-from` input would turn every later push to `main` red unless it also bumps the version
-   (§5.6).
+3. **"Tag a release" has no machinery.** This action gets per-action tags, set by hand:
+   `publish-npm-packages-v1.2.0` plus a moving `publish-npm-packages-v1`, which callers pin. Automating
+   them needs versioning-action to learn GitHub Actions; that is filed as
+   [MintPlayer.Spark#747](https://github.com/MintPlayer/MintPlayer.Spark/issues/747) (§5.6).
+
+The proof is mintplayer-ng-bootstrap, the repository that raised #14. Its owner configured trusted
+publishers for all of its packages on 2026-12-04. After this merges, one commit there switches it to
+the new tag without a token (§8).
 
 ## 1. Problem
 
@@ -59,8 +66,8 @@ Meanwhile npm keeps tightening tokens:
 
 Seen in MintPlayer/mintplayer-ng-bootstrap `publish-master.yml`, run 47317079738, attempt 2, job
 `publish-libs` (144994041932). The runner image was `ubuntu-26.04` 20261129.15.1, and the
-`PUBLISH_TO_NPMJS` token had expired. Five packages failed on registry.npmjs.org; GitHub Packages
-succeeded:
+organization secret `PUBLISH_TO_NPMJS` had expired. Five packages failed on registry.npmjs.org;
+GitHub Packages succeeded:
 
 `@mintplayer/ui-core@1.11.0`, `@mintplayer/ng-bootstrap@22.36.0`, `@mintplayer/react-bootstrap@19.34.0`,
 `@mintplayer/vue-bootstrap@3.35.0`, `@mintplayer/web-components@3.9.0`
@@ -87,7 +94,8 @@ The run log never prints the npm version either, so it does not show whether OID
 - Every failure is in the job log as an error annotation: package, version, registry and npm's
   reason.
 - A tokenless setup that cannot work says so, and names the missing piece.
-- Callers have a tag to pin.
+- Callers pin a named tag of this action.
+- mintplayer-ng-bootstrap publishes to npmjs without a token.
 
 ## 3. Out of scope
 
@@ -96,18 +104,32 @@ The run log never prints the npm version either, so it does not show whether OID
   belongs in its own issue.
 - **Doing the OIDC exchange in the action** (calling `/-/npm/v1/oidc/token/exchange/package/<name>`
   ourselves). The npm CLI owns that protocol, and copying it would freeze an npm-internal endpoint into
-  this action. This is the fallback only if S3 shows the CLI path cannot work.
+  this action. This is the fallback only if the mintplayer-ng-bootstrap run (acceptance #2) shows the
+  CLI path cannot work.
+- **Running npm at `verbose` log level** to surface npm's own OIDC reason (Q4). Nobody can check
+  whether it prints a token without a canary run, and a token leaked into a public log cannot be taken
+  back. The §5.3 hint covers the same facts.
+- **A canary package** (Q4). The mintplayer-ng-bootstrap run is the proof.
+- **Refusing to publish when trusted publishing cannot work** (Q8). The action warns instead; §5.3
+  explains why.
+- **Automating the tags** (Q7). This issue tags by hand. Two existing options were rejected:
+  - `version-tag-from` exits 1 on any later push that does not bump the shared version.
+  - `major-tag` in `publish.yml` would move the tag on every merge, whichever action changed.
+
+  The automation is filed as
+  [MintPlayer.Spark#747](https://github.com/MintPlayer/MintPlayer.Spark/issues/747): a GitHub
+  Action package kind for versioning-action.
+- **The repo-wide tags** `v1`, `v1.0.x`, `v2` and `v3`. They stay where they are.
 - **OIDC for GitHub Packages.** GitHub Packages has no trusted publishing and still needs
   `github.token`.
-- **Wiring `version-tag-from` into `publish.yml`**, and moving the major tags `v1`/`v2`/`v3` (§5.6).
-  Both are repo-wide release policy.
 - **The `strategy` no-op** `skipDuplicate ? 'all' : 'all'` at `publish.ts:28`. It does not change
   behaviour.
 - **Tokenless + `access: restricted` re-runs** (§5.5). This is a documented limitation, not fixed here.
-- **Configuring trusted publishers on npmjs.** Only the package owner can do it, with 2FA. §8 lists
-  what needs configuring.
+- **Deleting the `PUBLISH_TO_NPMJS` secret.** It is an organization secret, and four other repositories
+  still use it.
 - **Migrating the other callers** (mintplayer-ng-video-player, mintplayer-ng-seo, MintPlayer.Polyglot,
-  MintPlayer.Spark). They pin `b08fbdd` and keep working with tokens.
+  MintPlayer.Spark). They pin `b08fbdd`, which gets the tag `publish-npm-packages-v1.1.0` (§5.6). That
+  gives the dependency bot a version to compare against, so it can offer them the upgrade.
 
 ## 4. Public contract
 
@@ -137,7 +159,7 @@ Validation:
 | A trusted publisher per package on npmjs: owner, repo, workflow **filename** (the caller's file when the job is in a reusable workflow), optional environment | package owner, on npmjs.com |
 | `repository.url` in each `package.json` matches the GitHub repo exactly | the package |
 | A GitHub-hosted runner (self-hosted runners are not supported) | caller |
-| The package already exists on npmjs (unverified, S3e) | a first publish by hand |
+| The package already exists on npmjs (likely, since a trusted publisher is set on the package's own settings page) | a first publish by hand |
 
 Provenance is generated automatically when both the repo and the package are public. That matches
 today's default (`defaultProvenance`, `publish.ts:84`).
@@ -151,7 +173,7 @@ permissions:
   id-token: write     # trusted publishing (and provenance)
 steps:
   # Only when the runner's npm is older than 11.5.1 (S1): actions/setup-node with node-version: 24
-  - uses: MintPlayer/github-actions/publish-npm-packages@v1.2.0
+  - uses: MintPlayer/github-actions/publish-npm-packages@publish-npm-packages-v1
     with:
       folder: dist/libs
       registries: |
@@ -209,29 +231,35 @@ with body message …") is logged only at `verbose`/`silly`. So the action does 
    `id-token` present or missing, the npm version, and the trusted publisher npm expects (repo
    `GITHUB_REPOSITORY`, workflow file from `GITHUB_WORKFLOW_REF`).
 
-If S3c shows it is safe, the action also runs npm with `NPM_CONFIG_LOGLEVEL=verbose` for tokenless
-registries, so npm's own OIDC reason lands in the error.
+npm's own OIDC reason stays at `verbose` (§3, Q4).
 
-**Decision: warn, don't fail fast.** The rejected alternative is to refuse to publish anything when
+**Decision (Q8): warn, don't refuse.** The rejected alternative is to refuse to publish anything when
 tokenless cannot work. Three reasons:
-- A re-run where every version is already published needs no auth, and would go red.
-- A `pull_request` dry-run needs no auth either; npm only warns in dry-run (S3d).
+- The action would reimplement npm's preconditions. npm already accepts `NPM_ID_TOKEN` as a second
+  ID-token source, so those preconditions do change, and a stale refusal would block a setup that
+  works.
+- A re-run where every version is already published needs no auth, and would go red. A `pull_request`
+  dry-run needs no auth either (S2).
 - An unauthenticated registry, such as Verdaccio in e2e tests, is a legitimate tokenless entry.
 
-*The trap:* warnings get ignored. That is why the hint is attached to the failure itself.
+The partial state a refusal would prevent repairs itself: GitHub Packages ahead of npmjs, until the
+cause is fixed and the run is repeated. *The trap:* warnings get skimmed, which is why the hint is
+attached to the failure itself.
 
 ### 5.4 Token present: unchanged
 
 The code path is today's, byte for byte: the same options reach `npmPublish`. Note what npm itself
 already does. With npm ≥ 11.5.1 and `id-token: write`, it tries OIDC first and replaces the configured
-token when the exchange succeeds. This PR does not introduce that behaviour, but it does give callers
-a migration path: keep the token, add trusted publishers, publish once, then drop the token.
+token when the exchange succeeds. This PR does not introduce that behaviour. It means a configured but
+expired token never helps once trusted publishing works, and it hides the real cause when trusted
+publishing fails. That is why mintplayer-ng-bootstrap drops its token instead of keeping it as a
+fallback (Q3).
 
 ### 5.5 Known limitations (documented, not fixed)
 
 - **Brand-new packages.** A trusted publisher is configured on the package's settings page on npmjs.
-  So the first publish likely needs a human or a token (S3e). A tokenless run for a new package fails
-  with the §5.3 hint.
+  So the first publish likely needs a human or a token. A tokenless run for a new package fails with
+  the §5.3 hint.
 - **Tokenless + `access: restricted`.** The library's already-published check is `npm view`
   (`compare-and-publish.js:31-33`). OIDC covers only `publish` and `dist-tag`, so for a private package
   `npm view` returns E404. The library then treats the version as unpublished and re-publishes it. npm
@@ -241,96 +269,81 @@ a migration path: keep the token, add trusted publishers, publish once, then dro
   deleted, or on a fork PR. That used to fail validation; now the run goes tokenless. The §5.3
   warnings cover this case.
 
-### 5.6 Release
+### 5.6 Release (Q5, Q6, Q7)
 
-- `package.json` goes from `1.1.0` to `1.2.0` (a feature). Note that `1.1.0` was never tagged:
-  callers pin `b08fbdd`, and the comment in mintplayer-ng-bootstrap says "v1.1.0" is "not pushed yet".
-  The only release in this repo is `v1`, from 2023.
-- `publish.yml:32-41` runs `compile-ts-action` in `mode: push` with neither `major-tag` nor
-  `version-tag-from`, so no tag is ever cut. Wiring `version-tag-from: package.json` would cut
-  `v1.2.0` automatically. But `compile-ts-action/publish.sh:109-117` exits 1 when the version tag
-  already exists on another commit, so every later push to `main` that does not bump the shared root
-  version would fail. That is a policy change for all six actions, so it is rejected here.
-- **Chosen:** after the merge, tag the squashed commit on `main` as `v1.2.0` and create a GitHub
-  release. Callers pin `@v1.2.0` or its SHA. The PR already contains the rebuilt `dist`, because the
-  `verify` job in `pull-request.yml` requires it.
+This action gets its own tags, like the actions in MintPlayer.Spark (`versioning-v1.1.0`,
+`versioning-v1`, `dependency-update-v1`, `coverage-upload-v1`). Callers pin the **name**, not the SHA.
+
+| Tag | Points at | Kind |
+|---|---|---|
+| `publish-npm-packages-v1.1.0` | `b08fbdd` ("Add publish-npm-packages action (v1.1.0)", on `main`). Every caller pins this commit today. | exact, set after the fact |
+| `publish-npm-packages-v1.2.0` | this PR's squashed commit on `main` | exact, never moves |
+| `publish-npm-packages-v1` | the newest `publish-npm-packages-v1.x.y` | moving; this is what callers pin |
+
+Plus one GitHub Release per exact tag.
+
+- **The version lives in the tag.** The root `package.json` (1.1.0) is shared by six actions, so it
+  stays as it is.
+- **Each release is three manual steps:** create the exact tag, force-move `-v1`, and create the
+  GitHub Release. Force-moving a tag needs the owner's word at the time. Until
+  [MintPlayer.Spark#747](https://github.com/MintPlayer/MintPlayer.Spark/issues/747) automates it,
+  *the trap* is a forgotten `-v1` move, which leaves every caller silently on the old version.
+- **Why per-action, not repo-wide `v1.2.0`:** all six actions share this repo's tag namespace. A
+  `v1.2.0` would read as a new `delay` and `cherry-pick` too, and the dependency bot, which reads tags
+  and releases, would offer their callers pointless upgrades.
+- **Why the after-the-fact `-v1.1.0`:** it gives the four other callers' bare `b08fbdd` pins a version
+  the bot can compare against.
+- **Why the moving `-v1` (Q6, owner's choice):** fixes reach the callers without a commit in each
+  repo. That trades away a per-caller review of what this action, which runs with `id-token: write`,
+  does next. Optionally, enable GitHub's "immutable releases" so the exact tags cannot move.
+- The PR contains the rebuilt `dist`, because the `verify` job in `pull-request.yml` requires it. So
+  `publish.yml` adds no "Pack…" commit after the merge, and the squashed commit is the one to tag.
 
 ## 6. Spikes
 
 Each spike has a question, a method, an exit criterion and the milestone it feeds. Results go into
-§6.5 as they land.
+§6.5 as they land. S3, the canary, was dropped (Q4).
 
 ### S1 — What npm and Node does `ubuntu-latest` give a job without `setup-node`? (feeds M3, §4.2, §8)
 
-`publish-libs` in mintplayer-ng-bootstrap has no `setup-node`, so it uses the image's preinstalled
-toolchain. #14 claims npm 11.19 on `ubuntu-26.04`. The research only found the `ubuntu-24.04` image
-README, which lists Node 22.23.5 and npm 10.9.9; that is too old.
+`publish-libs` and `publish-snippets` in mintplayer-ng-bootstrap have no `setup-node`, so they use the
+image's preinstalled toolchain. #14 claims npm 11.19 on `ubuntu-26.04`. The research only found the
+`ubuntu-24.04` image README, which lists Node 22.23.5 and npm 10.9.9; that is too old.
 **Method:** read the actions/runner-images README for the `ubuntu-26.04` image, version 20261129 or
 later. No run is needed.
-**Exit:** the npm and Node versions are recorded. If npm < 11.5.1 or Node < 22.14.0, §4.2 and §8 make
-`setup-node` with Node 24 mandatory for tokenless callers. Timebox: 15 min.
+**Exit:** the npm and Node versions are recorded. If npm < 11.5.1 or Node < 22.14.0, the §8 commit adds
+`setup-node` with Node 24 to both publish jobs. Timebox: 15 min.
 
 ### S2 — Where does npm's failure reason land under the library's `--json` call? (feeds M2)
 
 The library builds its error as `Call to "npm <cmd>" exited with non-zero exit code N` plus stderr
 (`errors.js:93-98`). npm 11 may put the `--json` error object on stdout, which the library drops.
 **Method:** run the bundled library locally (Node 24, npm 11) against a throwaway Verdaccio
-(`npx verdaccio`), so nothing is written to a real registry. Cases: no token (`ENEEDAUTH`), a bad
-token (`E401`), a republished version (`EPUBLISHCONFLICT`), and a user without publish rights
-(`E403`). Record `e.message` for each.
+(`npx verdaccio`), so nothing is written to a real registry. Cases:
+- no token (`ENEEDAUTH`);
+- a bad token (`E401`);
+- a republished version (`EPUBLISHCONFLICT`);
+- a user without publish rights (`E403`);
+- `dry-run: true` with no token. This must stay green, because mintplayer-ng-bootstrap's
+  `pull-request.yml` dry-runs go tokenless (§8).
+
+Record `e.message` for each.
 **Exit:** for each case, either `e.message` contains npm's code and summary, or one fallback is chosen:
 - (a) the debug-log path npm prints to stderr ("A complete log of this run can be found in: …"),
   read the tail of that log;
-- (b) set `NPM_CONFIG_LOGLEVEL`, if stderr then carries the reason;
-- (c) upstream a fix that keeps stdout in the library error.
+- (b) upstream a fix that keeps stdout in the library error.
 
 The recorded messages become M4's test fixtures. Timebox: 1 h.
 
-### S3 — Does OIDC work end to end through the library's spawn path? (feeds M3; it is acceptance #2)
+### S4 — Do mintplayer-ng-bootstrap's packages match their trusted publishers? (feeds §8)
 
-**Questions:**
-- (a) Does the exchanged token override the library's empty `_authToken=${NODE_AUTH_TOKEN}` line, so
-  the publish succeeds? (Read from npm/cli `main`, not from the 11.5.1 tag.)
-- (b) What does the job log show when it fails: no trusted publisher, and no `id-token`?
-- (c) Does `NPM_CONFIG_LOGLEVEL=verbose` reach the spawned npm, that is, does
-  `use-npm-environment.js` spread `process.env`? Does it put the OIDC reason into stderr without
-  breaking the library's `--json` stdout parsing? Does it print no token? Grep the log for
-  `npm_[A-Za-z0-9]{36}` and for the ID token.
-- (d) Does `npm publish --dry-run` stay green with no token and no `id-token`?
-- (e) Can a trusted publisher be added before the package's first publish, through the npmjs UI or
-  `npm trust`? And is the reported "a new trusted publisher expires if it does not publish within two
-  days" real?
-
-**Method:**
-- A public canary package, `@mintplayer/oidc-canary`.
-- A temporary workflow `.github/workflows/spike-oidc.yml` on this branch. Trigger: push to this
-  branch. Runner: `ubuntu-latest`, with `id-token: write`.
-- Steps: `npm ci && npm run all`, then `uses: ./publish-npm-packages` with
-  `[{ "url": "https://registry.npmjs.org" }]`.
-- It runs after M1, which lets the entry pass validation.
-- Variants: no trusted publisher, then with one; `id-token` removed; verbose on and off; `dry-run`.
-
-**Owner prerequisites (2FA):** create the canary (try (e) first) and add the trusted publisher
-`MintPlayer/github-actions` + `spike-oidc.yml`.
-
-**Cleanup:**
-- `spike-oidc.yml` is deleted on this branch before the PR is queued, so it never merges.
-- The canary is unpublished within npm's 72-hour window, or deprecated.
-
-**Exit:** (a)–(e) answered with run ids. If (a) fails, §3's "Doing the OIDC exchange in the action"
-comes back for a decision. Timebox: 2 h, plus the owner's setup.
-
-### S4 — Is mintplayer-ng-bootstrap ready for tokenless publishing? (feeds §8)
-
-**Method:** read-only, with `gh api` and npmjs:
-- The full list of packages published to npmjs from `publish-master.yml`: the 12 under `dist/libs`,
-  plus `mintplayer-ng-bootstrap-snippets`, plus `@mintplayer/nx-component-compiler` if it publishes
-  from there.
-- Each package's `repository.url`.
-- Whether the latest versions on npmjs already carry provenance. If they do, `repository.url` already
-  passed npm's check.
-
-**Exit:** the §8 checklist is complete with package names. Timebox: 30 min.
+The owner configured the trusted publishers. Trusted publishing also requires each `package.json`'s
+`repository.url` to match `https://github.com/MintPlayer/mintplayer-ng-bootstrap` exactly. A mismatch
+fails at publish time, during the real release.
+**Method:** read-only. Read `repository.url` of every package published from `publish-master.yml`:
+the 12 under `dist/libs` and `mintplayer-ng-bootstrap-snippets`. Then check that their latest npmjs
+versions carry provenance; if they do, `repository.url` already passed npm's check.
+**Exit:** every package matches, or the §8 commit fixes the mismatches. Timebox: 30 min.
 
 ### 6.5 Spike results
 
@@ -349,7 +362,7 @@ src/publish-npm-packages/
   publish.test.ts     error line per failure, from S2's fixtures; options unchanged with a token
   preflight.test.ts   warnings per missing piece; silent in dry-run
 publish-npm-packages/action.yml   token optional; tokenless requirements
-README.md, PRD-publish-npm-packages.md (§4.1, §5.2, §5.4 → pointers here), package.json 1.2.0
+README.md, PRD-publish-npm-packages.md (§4.1, §5.2, §5.4 → pointers here)
 dist/publish-npm-packages/        rebuilt
 ```
 
@@ -360,52 +373,62 @@ it. Per the global rules, the tests are written in M4 and run once, at the end.
 | M | Milestone | Commit |
 |---|---|---|
 | M0 | This PRD | `docs: PRD for tokenless publishing in publish-npm-packages (#14)` |
-| S1, S2, S4 | Read-only and local spikes; results in §6.5 | `docs: record spike results S1, S2, S4 (#14)` |
+| S1, S2, S4 | Read-only and local spikes; results in §6.5 | `docs: record spike results (#14)` |
 | M1 | `token` optional; `inputs.ts`; `setSecret` guard | `feat(publish-npm-packages): make registries[].token optional` |
-| S3 | Canary run through M1; results in §6.5; spike workflow deleted again | `docs: record spike S3 (#14)` |
 | M2 | Failure logging, shaped by S2 | `feat(publish-npm-packages): log every failed publish with npm's reason` |
-| M3 | Preflight, hint, and verbose only if S3c allows | `feat(publish-npm-packages): explain why trusted publishing cannot work` |
+| M3 | npm version line, warnings, failure hint | `feat(publish-npm-packages): explain why trusted publishing cannot work` |
 | M4 | Three test suites, then `npm test` once | `test(publish-npm-packages): cover tokenless validation, failure logging, preflight` |
-| M5 | `action.yml`, README, old-PRD pointers, `package.json` 1.2.0 | `docs: document tokenless publishing` |
+| M5 | `action.yml`, README (with the §5.6 tag scheme), old-PRD pointers | `docs: document tokenless publishing and the action's tags` |
 | M6 | `npm run all` | `build: rebuild dist/publish-npm-packages` |
-| — | After merge, with the owner's word: tag `v1.2.0` and create a GitHub release | — |
-| M7 | mintplayer-ng-bootstrap migration (§8), if in scope (Q3) | in that repo |
+| — | After the merge, with the owner's word: tag `-v1.1.0` on `b08fbdd`, `-v1.2.0` on the squashed commit, and `-v1`; two GitHub Releases | — |
+| M7 | mintplayer-ng-bootstrap (§8) | in that repository |
 
-## 8. Caller migration — mintplayer-ng-bootstrap
+## 8. Caller migration — mintplayer-ng-bootstrap (M7, Q1–Q3)
 
-The workflow is `.github/workflows/publish-master.yml`, a direct workflow, not `workflow_call`. Both
-publishing jobs (`publish-libs` and the snippets job) already grant `id-token: write`.
+**Done on 2026-12-04:** the owner configured trusted publishers on npmjs for all of the repository's
+packages. Workflow: `publish-master.yml`. It is a direct workflow, not `workflow_call`, and both
+publish jobs already grant `id-token: write`.
 
-1. **Owner, on npmjs:** add a trusted publisher to every package from S4. Repo:
-   `MintPlayer/mintplayer-ng-bootstrap`. Workflow: `publish-master.yml`. No environment. Do it right
-   before the release if S3e confirms the expiry.
-2. **`publish-master.yml`:**
-   - Pin `@v1.2.0`.
-   - Drop `"token"` from the npmjs entry in both jobs.
-   - Add `setup-node` (Node 24) to both jobs only if S1 says the image's npm is older than 11.5.1.
-3. **After a release has published through OIDC,** delete the `PUBLISH_TO_NPMJS` secret. Optionally,
-   set each package to "require 2FA and disallow tokens".
+**After the tags exist,** one commit lands on `master`. It must be a new commit, not a re-run: a re-run
+executes the workflow file of its original commit (`a6d1d7d` for run 47317079738), which pins
+`b08fbdd` and the expired token.
+
+| File:line | Change |
+|---|---|
+| `publish-master.yml:313` (`publish-libs`), `:348` (`publish-snippets`) | `@b08fbdd…` → `@publish-npm-packages-v1` |
+| `publish-master.yml:318`, `:353` | drop `"token": "${{ secrets.PUBLISH_TO_NPMJS }}"` from the npmjs entry |
+| `pull-request.yml:372`, `:382` | `@b08fbdd…` → `@publish-npm-packages-v1` |
+| `pull-request.yml:378`, `:388` | drop the token. These are dry-runs (S2), and fork pull requests, whose secret is empty, stop failing validation. |
+| both publish jobs | `actions/setup-node` with Node 24, **only if** S1 finds npm < 11.5.1 |
+| package `repository.url` | fix only if S4 finds a mismatch |
+
+The `publish-master` run of that commit is acceptance #2. Whether it also republishes the five versions
+missing from npmjs (§1.2) depends on versioning-action's plan for a commit that only touches workflows.
+If it plans the same versions, they publish to npmjs and are skipped on GitHub Packages. If it bumps
+them, those five versions never reach npmjs. That is a gap in npm's version history, not a breakage.
+Check npmjs after the run.
 
 ## 9. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| npm swallows OIDC failures, so tokenless runs fail without a reason | §5.3: version line, warnings, per-failure hint; verbose if S3c allows |
+| npm swallows OIDC failures, so tokenless runs fail without a reason | §5.3: version line, warnings, per-failure hint |
+| npm on the runner does not override the library's empty `_authToken`. This was read from npm/cli `main`, not the 11.x release that runs. | The §8 run shows it, and the logs say why. The fallback is §3's "Doing the OIDC exchange in the action", with a fresh token meanwhile. |
+| The first tokenless publish is a production release (no canary, Q4) | A failure is no worse than today, where npmjs is already missing five versions, and it is now explained |
 | An empty or deleted secret silently becomes tokenless | §5.3 warnings; §5.5 documents it |
 | The runner's npm is older than 11.5.1 (`ubuntu-24.04` ships 10.9.9) | S1; the npm version is now logged; a warning |
-| Verbose npm logging prints a token into a public log | S3c greps for it; verbose is enabled only if the log is clean |
+| `-v1` is not moved after a release, so callers stay on the old version | The three-step release in §5.6; MintPlayer.Spark#747 automates it |
 | The trusted publisher names the wrong workflow file (reusable workflows) | Docs say "the caller's file"; the hint prints the file from `GITHUB_WORKFLOW_REF` |
-| New packages cannot be published tokenless | §5.5; the hint; README says to publish once by hand |
-| npm's OIDC behaviour was read from npm/cli `main`, not 11.5.1 | S3 runs the runner's real npm |
+| A new trusted-publisher config may expire unused within about two days (one research source; unverified) | If the §8 run fails at the token exchange, check the npmjs settings first |
+| The five missing versions never reach npmjs | §8: a version gap, not a breakage |
 | An entry with a token changes behaviour by accident | M4 asserts the exact `npmPublish` options for a token entry |
 
 ## 10. Acceptance criteria
 
 1. `{ "url": "https://registry.npmjs.org" }` passes validation, and so do `"token": ""` and
    `"token": null`. `"token": 42` fails with a clear message. *(the `inputs.test.ts` unit test)*
-2. A tokenless publish succeeds through OIDC, from a workflow with `id-token: write`, for a package
-   with a trusted publisher. *(S3 canary run; if M7 is in scope, also the next mintplayer-ng-bootstrap
-   release.)*
+2. The `publish-master` run of the §8 commit publishes mintplayer-ng-bootstrap's npmjs packages through
+   OIDC, with no token in its workflow.
 3. An entry with a token passes `npmPublish` exactly the options it passes today, and its token is
    masked. *(`publish.test.ts`, `inputs.test.ts`)*
 4. A failed publish prints `name@version`, the registry and npm's error text in the job log, as an
@@ -413,17 +436,18 @@ publishing jobs (`publish-libs` and the snippets job) already grant `id-token: w
    *(`publish.test.ts` with S2's fixtures)*
 5. The npm version on `PATH` appears in the job log.
 6. `dist/publish-npm-packages` is rebuilt in the PR.
-7. After the merge, tag `v1.2.0` and its GitHub release exist.
+7. After the merge, the tags `publish-npm-packages-v1.1.0`, `-v1.2.0` and `-v1` exist, each exact tag
+   has a GitHub Release, and mintplayer-ng-bootstrap pins `@publish-npm-packages-v1`.
 
-## 11. Open questions
+## 11. Decisions — grilled with the owner on 2026-12-04
 
-1. **Release (§5.6):** a manual `v1.2.0` tag and release after the merge (recommended), or wire
-   `version-tag-from` repo-wide? Should `b08fbdd` also get the `v1.1.0` tag that mintplayer-ng-bootstrap's
-   comment expects?
-   *Assumption: a manual `v1.2.0`, and no retroactive tag.*
-2. **S3 canary:** may `@mintplayer/oidc-canary` be created on npmjs, with a temporary `spike-oidc.yml`
-   on this branch? *Assumption: yes; the owner does the 2FA steps.*
-3. **M7:** migrate mintplayer-ng-bootstrap within this task (recommended: it is the run that raised
-   #14, and its next release is the real acceptance test), or leave it to that repo?
-   *Assumption: in scope, gated on the owner's trusted-publisher setup.*
-4. **Preflight (§5.3):** warnings (recommended) or fail-fast? *Assumption: warnings.*
+| Q | Question | Decision |
+|---|---|---|
+| Q1 | Is the mintplayer-ng-bootstrap migration part of this task? | Yes, as M7: one new commit on its `master` after this merges (§8) |
+| Q2 | Re-run the failed run first, or wait? | Wait. A re-run would still execute the old pin, so the new commit is the test. |
+| Q3 | Keep or drop that repository's npmjs token? | Drop it in the same commit. A kept, expired token only hides the real cause. |
+| Q4 | Canary package (old S3)? `verbose` npm logging? | No canary and no `verbose`; the mintplayer-ng-bootstrap run is the proof |
+| Q5 | Tag scheme? | Per action: `publish-npm-packages-v1.2.0`, plus `-v1.1.0` on `b08fbdd` after the fact; callers pin the tag name |
+| Q6 | Exact tag or moving major? | A moving `publish-npm-packages-v1`, which callers pin; exact tags as well |
+| Q7 | Automate the versioning? | Later, through versioning-action in MintPlayer.Spark#747; by hand for this issue |
+| Q8 | Refuse to publish when OIDC cannot work? | No: warn, and put a hint on each failure (§5.3) |
