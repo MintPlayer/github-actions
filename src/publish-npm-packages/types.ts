@@ -1,6 +1,7 @@
 export interface RegistryInput {
     url: string;
-    token: string;
+    /** Missing, null or "" leaves auth to npm: trusted publishing (OIDC) on registry.npmjs.org. */
+    token?: string | null;
     access?: 'public' | 'restricted';
     skipDuplicate?: boolean;
     provenance?: boolean;
@@ -8,7 +9,8 @@ export interface RegistryInput {
 
 export interface Registry {
     url: string;
-    token: string;
+    /** undefined: no token, npm authenticates itself (trusted publishing). */
+    token?: string;
     access: 'public' | 'restricted';
     skipDuplicate: boolean;
     provenance: boolean;
