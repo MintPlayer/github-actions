@@ -5,6 +5,7 @@
 **Date:** 2026-05-23
 **Repo:** `MintPlayer/github-actions`
 **Tracking issue:** _TBD — file under MintPlayer/github-actions once this draft is approved_
+**Amended by:** [PRD-publish-npm-packages-oidc.md](PRD-publish-npm-packages-oidc.md) ([#14](https://github.com/MintPlayer/github-actions/issues/14)). That PRD makes `token` optional for npm trusted publishing and logs every failed publish. §4.1, §5.2 and §5.4 below point to it.
 
 ---
 
@@ -56,7 +57,7 @@ inputs:
     description: |
       JSON array of registry descriptors. Each entry:
         { "url": string,                  # required, http(s)
-          "token": string,                # required
+          "token": string,                # optional since #14: none = npm trusted publishing (PRD-publish-npm-packages-oidc.md §4.1)
           "access": "public"|"restricted",# optional, default "public"
           "skipDuplicate": boolean,       # optional, default true
           "provenance": boolean }         # optional, default: true on registry.npmjs.org, false elsewhere
@@ -138,8 +139,8 @@ This replaces four matrix jobs (~150 lines of YAML) with one job containing two 
 ### 5.2 Input parsing
 
 - `registries` is parsed with `JSON.parse`; malformed input fails the action with a parse error pointing at the offending position.
-- Each entry is schema-validated (URL is `http(s)`, token is non-empty). Failures cite `registries[i].field`.
-- Every parsed token is re-registered via `core.setSecret()` as a defensive mask in case the caller passed a literal token instead of `${{ secrets.X }}`.
+- Each entry is schema-validated (URL is `http(s)`; since #14, a token, if given, is a string). Failures cite `registries[i].field`.
+- Every parsed non-empty token is re-registered via `core.setSecret()` as a defensive mask in case the caller passed a literal token instead of `${{ secrets.X }}`.
 
 ### 5.3 Ordering
 
@@ -158,7 +159,7 @@ This replaces four matrix jobs (~150 lines of YAML) with one job containing two 
   - `provenance: registry.provenance ?? (registry.url === 'https://registry.npmjs.org')` — npm provenance attestations are an **npmjs.com** feature; GitHub Packages rejects `--provenance` (as of 2026-01). Default reflects that.
   - `access: registry.access ?? 'public'`.
   - `dryRun: inputs['dry-run'] === 'true'`.
-- **Failure isolation:** each call is `try/catch`ed. One failure does not abort sibling packages or the next registry. At the end, if any failures occurred, the action calls `core.setFailed()` with a count and the step exits non-zero.
+- **Failure isolation:** each call is `try/catch`ed. One failure does not abort sibling packages or the next registry. At the end, if any failures occurred, the action calls `core.setFailed()` with a count and the step exits non-zero. Since #14, each failure is also logged as it happens, as an error annotation with npm's reason, and `setFailed` lists every failure (PRD-publish-npm-packages-oidc.md §4.3).
 - **Sequential per package across registries, parallel across packages within a wave.** Same tarball, two registries — no wall-clock benefit to parallelising, and serial output is more readable.
 
 ### 5.5 Step summary

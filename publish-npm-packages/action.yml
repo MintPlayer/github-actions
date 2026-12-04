@@ -10,10 +10,16 @@ inputs:
     description: |
       JSON array of registry descriptors. Each entry:
         { "url": string,                  # required, http(s)
-          "token": string,                # required
+          "token": string,                # optional; missing, null or "" = no token (see below)
           "access": "public"|"restricted",# optional, default "public"
           "skipDuplicate": boolean,       # optional, default true
           "provenance": boolean }         # optional, default true on registry.npmjs.org else false
+      Without a token, npm authenticates itself: on registry.npmjs.org through
+      trusted publishing (OIDC). That needs `permissions: id-token: write` on the
+      job, npm >= 11.5.1 on PATH (Node 24 ships it), a GitHub-hosted runner, and a
+      trusted publisher per package on npmjs naming this repository and the
+      workflow file (the caller's, for a reusable workflow). GitHub Packages has no
+      trusted publishing: pass "${{ github.token }}" there.
     required: true
   order:
     description: |

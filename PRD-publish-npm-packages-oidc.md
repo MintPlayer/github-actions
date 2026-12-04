@@ -125,7 +125,6 @@ The run log never prints the npm version either, so it does not show whether OID
   `github.token`.
 - **The `strategy` no-op** `skipDuplicate ? 'all' : 'all'` at `publish.ts:28`. It does not change
   behaviour.
-- **Tokenless + `access: restricted` re-runs** (§5.5). This is a documented limitation, not fixed here.
 - **Deleting the `PUBLISH_TO_NPMJS` secret.** It is an organization secret, and four other repositories
   still use it.
 - **Migrating the other callers** (mintplayer-ng-video-player, mintplayer-ng-seo, MintPlayer.Polyglot,
@@ -187,9 +186,9 @@ steps:
 | When | Output |
 |---|---|
 | once, before publishing | `core.info`: `npm <version> on PATH` |
-| once per tokenless registry, outside dry-run, when a check fails | `core.warning` (§5.3) |
+| once per failed check of a tokenless npmjs or GitHub Packages entry, outside dry-run | `core.warning` (§5.3) |
 | each failure, at the moment it fails | `core.error(<npm's reason>, { title: '<name>@<version> → <registry host>' })` |
-| each failure of a tokenless registry | the error additionally carries the trusted-publishing hint (§5.3) |
+| each failure of a tokenless npmjs or GitHub Packages entry | the error additionally carries the hint (§5.3) |
 | end of the run, when anything failed | `setFailed('N publish(es) failed: <name>@<version> → <host>, …')` |
 
 The outputs `published`, `skipped` and `failed`, and the step summary, are unchanged.
@@ -226,15 +225,21 @@ failure reason ("Skipped because incorrect permissions for id-token", "Failed to
 with body message …") is logged only at `verbose`/`silly`. So the action does three things:
 
 1. **Logs the npm version** once, through `@actions/exec`.
-2. **Warns per tokenless registry**, outside dry-run, when:
-   - `ACTIONS_ID_TOKEN_REQUEST_URL` is absent: *the job lacks `permissions: id-token: write`*.
-   - npm < 11.5.1: *npm X on PATH cannot do trusted publishing; use Node 24 or `npm i -g npm@latest`*.
-     This needs a small version compare, not a new dependency.
-   - The host is `npm.pkg.github.com`: *GitHub Packages has no trusted publishing; pass
+2. **Warns about tokenless entries**, outside dry-run:
+   - For a tokenless `registry.npmjs.org` entry, it warns when `ACTIONS_ID_TOKEN_REQUEST_URL` is
+     absent (*the job lacks `permissions: id-token: write`*), and when npm is older than 11.5.1 or its
+     version cannot be read (*use Node 24 or `npm install -g npm@latest`*). This needs a small version
+     compare, not a new dependency.
+   - For a tokenless `npm.pkg.github.com` entry: *GitHub Packages has no trusted publishing; pass
      `${{ github.token }}`*.
-3. **Appends a hint to every tokenless failure.** The hint names the facts the caller has to check:
-   `id-token` present or missing, the npm version, and the trusted publisher npm expects (repo
-   `GITHUB_REPOSITORY`, workflow file from `GITHUB_WORKFLOW_REF`).
+   - Any other tokenless registry is not checked, because it may need no auth at all (Verdaccio).
+3. **Appends a hint to every tokenless failure on those two hosts.** On npmjs, the hint names the
+   facts the caller has to check: `id-token` granted or missing, the npm version, and the trusted
+   publisher npm expects (repository from `GITHUB_REPOSITORY`, workflow file from
+   `GITHUB_WORKFLOW_REF`). On GitHub Packages, it says to pass `github.token`.
+
+All of this lives in `preflight.ts`; `registryHost` moved there too, so `publish.ts` and
+`preflight.ts` do not import each other.
 
 npm's own OIDC reason stays at `verbose` (§3, Q4).
 
@@ -265,11 +270,13 @@ fallback (Q3).
 - **Brand-new packages.** A trusted publisher is configured on the package's settings page on npmjs.
   So the first publish likely needs a human or a token. A tokenless run for a new package fails with
   the §5.3 hint.
-- **Tokenless + `access: restricted`.** The library's already-published check is `npm view`
-  (`compare-and-publish.js:31-33`). OIDC covers only `publish` and `dist-tag`, so for a private package
-  `npm view` returns E404. The library then treats the version as unpublished and re-publishes it. npm
-  rejects that with an E403 "cannot publish over" (unverified), which `skipDuplicate`
-  (`publish.ts:74-82`, EEXIST/EPUBLISHCONFLICT) does not match. Public packages are unaffected.
+- **Tokenless + `access: restricted` costs one rejected publish per version.** The library's
+  already-published check is `npm view` (`compare-and-publish.js:31-33`). OIDC covers only `publish`
+  and `dist-tag`, so for a private package `npm view` returns E404. The library then treats the
+  version as unpublished and tries to publish it. npm rejects that, and the rejection is reported as
+  `skipped`, because `isAlreadyPublishedError` (`publish.ts`) also matches `cannot publish over` and
+  `previously published`, not only EEXIST/EPUBLISHCONFLICT. (An earlier draft of this PRD said
+  otherwise; reading the code corrected it.) Public packages are unaffected.
 - **An empty secret now means tokenless.** `"${{ secrets.X }}"` resolves to `""` when the secret is
   deleted, or on a fork PR. That used to fail validation; now the run goes tokenless. The §5.3
   warnings cover this case.
