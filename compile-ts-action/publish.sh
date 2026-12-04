@@ -101,7 +101,8 @@ if [ -n "$version_tag_from" ]; then
 
   # ^{commit} peels an annotated tag to the commit it points at. Without it, an annotated
   # tag's own object SHA never equals HEAD, so a tag already pointing at the right commit
-  # reads as a conflict. This repo has annotated tags (v2, v3), so that is not theoretical.
+  # reads as a conflict. This repo had annotated tags (v2, v3, deleted 2026-12-04), and any
+  # caller's repository can have them, so that is not theoretical.
   #
   # The assignment lives inside the `if` on purpose: an assignment takes its command
   # substitution's exit status, and `set -e` is suspended in a tested context. Hoisting it

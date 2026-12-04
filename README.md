@@ -134,9 +134,10 @@ registry) status in the step summary.
             ]
 
 ### Versions
-This action is tagged on its own, apart from the repository-wide `v1.0.x` tags:
-`publish-npm-packages-v1.2.0` and so on are immutable, and `publish-npm-packages-v1` moves to the
-newest 1.x release. `publish-npm-packages-v1.1.0` marks `b08fbdd`, the commit callers used to pin.
+This action is tagged on its own: `publish-npm-packages-v1.2.0` and so on are immutable, and
+`publish-npm-packages-v1` moves to the newest 1.x release. `publish-npm-packages-v1.1.0` marks
+`b08fbdd`, the commit callers used to pin. The repository-wide tags of 2023 (`v1`, `v1.0.4`–`v1.0.10`,
+`v2`, `v3`) were deleted on 2026-12-04; nothing in the MintPlayer organization pinned them.
 
 ### Inputs
 - `folder` (required) — folder to scan recursively for `package.json`.
