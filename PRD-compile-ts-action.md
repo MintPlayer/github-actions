@@ -60,7 +60,8 @@ survive the spec as originally written, and what it takes to restore it.
   here before that breaks their uploads. Tracked as M6/M7 of the Spark-side plan.
 - **Tidying this repository's existing tags** (`v1`, `v2`, `v3`, `v1.0.4`–`v1.0.10`, and one named
   `remove`). Unmaintained; only `v1` has a release, from 2023-11-20. Note for §5.5: `v2` and `v3` are
-  **annotated** tags, which is load-bearing.
+  **annotated** tags, which is load-bearing. *(All of them, and the `v1` release, were deleted on
+  2026-12-04, after #14. The §5.5 fix stays: any caller's repository can hold annotated tags.)*
 - **Publishing `compile-ts-action` to the marketplace**, or giving it its own bundle. It is a
   composite action: no TypeScript, no `dist/` entry, no `pack:` script.
 - **Migrating the other five actions off `runs.using: node16`.** Separate concern.
@@ -229,8 +230,8 @@ Two independent problems:
 - **Annotated tags compare wrong.** `git rev-parse refs/tags/T` on an annotated tag returns the *tag
   object* SHA, which never equals `git rev-parse HEAD`. A pre-existing annotated tag pointing **at
   HEAD** is therefore reported as a conflict and fails the run. This is not hypothetical here: `v2`
-  and `v3` in this repository are annotated tag objects, and the commented-out "Update Major Tag"
-  step in `publish.yml:88` used `git tag -afm`.
+  and `v3` in this repository were annotated tag objects (until their deletion on 2026-12-04), and the
+  commented-out "Update Major Tag" step in `publish.yml:88` used `git tag -afm`.
 
 **Resolution.** `git fetch --tags --force origin` inside `publish.sh`, so the action stops depending
 on the caller's checkout options, and peel both sides with `^{commit}`.

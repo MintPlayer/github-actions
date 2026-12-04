@@ -1,7 +1,10 @@
 # PRD — tokenless (OIDC) publishing and failure logging for `publish-npm-packages`
 
-**Status:** In progress. The decisions were grilled with the owner on 2026-12-04 (§11). Spikes S1, S2
-and S4 are done (§6.5).
+**Status:** Implemented in #15, merged 2026-12-04 as `2e35488`. The decisions were grilled with the owner
+on 2026-12-04 (§11), and spikes S1, S2 and S4 are done (§6.5). The tags and releases of §5.6 were created on
+2026-12-04. Acceptance #2, the first tokenless mintplayer-ng-bootstrap release, waits for
+MintPlayer/mintplayer-ng-bootstrap#476. The other callers are MintPlayer/mintplayer-ng-seo#32,
+MintPlayer/mintplayer-ng-video-player#112 and MintPlayer/MintPlayer.Spark#748.
 **Author:** Pieterjan De Clippel
 **Date:** 2026-12-04
 **Repo:** `MintPlayer/github-actions`
@@ -120,7 +123,9 @@ The run log never prints the npm version either, so it does not show whether OID
   The automation is filed as
   [MintPlayer.Spark#747](https://github.com/MintPlayer/MintPlayer.Spark/issues/747): a GitHub
   Action package kind for versioning-action.
-- **The repo-wide tags** `v1`, `v1.0.x`, `v2` and `v3`. They stay where they are.
+- **The repo-wide tags** `v1`, `v1.0.x`, `v2` and `v3`. Out of scope for #15. After the merge, the
+  owner had them deleted (2026-12-04), along with `remove` and the empty `v1` release. No workflow or
+  composite action in the MintPlayer organization referenced them.
 - **OIDC for GitHub Packages.** GitHub Packages has no trusted publishing and still needs
   `github.token`.
 - **The `strategy` no-op** `skipDuplicate ? 'all' : 'all'` at `publish.ts:28`. It does not change
@@ -289,7 +294,7 @@ This action gets its own tags, like the actions in MintPlayer.Spark (`versioning
 | Tag | Points at | Kind |
 |---|---|---|
 | `publish-npm-packages-v1.1.0` | `b08fbdd` ("Add publish-npm-packages action (v1.1.0)", on `main`). Every caller pins this commit today. | exact, set after the fact |
-| `publish-npm-packages-v1.2.0` | this PR's squashed commit on `main` | exact, never moves |
+| `publish-npm-packages-v1.2.0` | `2e35488`, #15's squashed commit on `main` | exact, never moves |
 | `publish-npm-packages-v1` | the newest `publish-npm-packages-v1.x.y` | moving; this is what callers pin |
 
 Plus one GitHub Release per exact tag.
