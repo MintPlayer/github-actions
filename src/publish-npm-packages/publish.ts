@@ -1,4 +1,5 @@
 import * as core from '@actions/core';
+import { PublishEnvironment, registryHost, tokenlessHint } from './preflight';
 import { DiscoveredPackage, PublishResult, Registry } from './types';
 
 const NPMJS = 'https://registry.npmjs.org';
@@ -16,6 +17,7 @@ export async function publishOne(
     pkg: DiscoveredPackage,
     registry: Registry,
     dryRun: boolean,
+    env: PublishEnvironment,
 ): Promise<PublishResult> {
     const label = `${pkg.name}@${pkg.version} -> ${registry.url}`;
     try {
@@ -64,7 +66,10 @@ export async function publishOne(
         // Logged here, where it happens: until #14 a failure reached only the step summary and
         // the `failed` output, and the job log never named the package or npm's reason.
         const reason = npmReason(msg);
-        core.error(reason, { title: `${pkg.name}@${pkg.version} → ${registryHost(registry.url)}` });
+        const hint = tokenlessHint(pkg.name, registry, env);
+        core.error(hint ? `${reason}\n${hint}` : reason, {
+            title: `${pkg.name}@${pkg.version} → ${registryHost(registry.url)}`,
+        });
         return {
             name: pkg.name,
             version: pkg.version,
@@ -98,14 +103,6 @@ export function npmReason(message: string): string {
         lines[0] = `${code}: ${lines[0]}`;
     }
     return lines.join('\n');
-}
-
-export function registryHost(url: string): string {
-    try {
-        return new URL(url).host;
-    } catch {
-        return url;
-    }
 }
 
 function isAlreadyPublishedError(msg: string): boolean {

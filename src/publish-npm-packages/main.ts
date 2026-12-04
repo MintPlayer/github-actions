@@ -2,11 +2,18 @@ import * as core from '@actions/core';
 import pLimit from 'p-limit';
 import { discoverPackages } from './discover';
 import { applyOrderOverride, toWaves } from './topo';
-import { publishOne, registryHost } from './publish';
+import { describeEnvironment, detectNpmVersion, registryHost, tokenlessWarnings } from './preflight';
+import { publishOne } from './publish';
 import { writeSummary } from './summary';
 import { PublishResult, RunInputs } from './types';
 
 export async function run(inputs: RunInputs): Promise<void> {
+    // The run log used to show no npm version at all, so nobody could tell whether OIDC was possible.
+    const npmVersion = await detectNpmVersion();
+    core.info(npmVersion ? `npm ${npmVersion} on PATH` : 'npm --version failed: is npm on PATH?');
+    const env = describeEnvironment(process.env, npmVersion);
+    for (const warning of tokenlessWarnings(inputs.registries, env, inputs.dryRun)) core.warning(warning);
+
     const packages = await discoverPackages(inputs.folder);
     if (packages.length === 0) {
         throw new Error(`No publishable package.json found under ${inputs.folder}`);
@@ -34,7 +41,7 @@ export async function run(inputs: RunInputs): Promise<void> {
                 limit(async () => {
                     const perPkg: PublishResult[] = [];
                     for (const registry of inputs.registries) {
-                        const r = await publishOne(pkg, registry, inputs.dryRun);
+                        const r = await publishOne(pkg, registry, inputs.dryRun, env);
                         perPkg.push(r);
                     }
                     return perPkg;
