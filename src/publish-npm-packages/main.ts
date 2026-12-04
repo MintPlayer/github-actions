@@ -2,7 +2,7 @@ import * as core from '@actions/core';
 import pLimit from 'p-limit';
 import { discoverPackages } from './discover';
 import { applyOrderOverride, toWaves } from './topo';
-import { publishOne } from './publish';
+import { publishOne, registryHost } from './publish';
 import { writeSummary } from './summary';
 import { PublishResult, RunInputs } from './types';
 
@@ -58,6 +58,7 @@ export async function run(inputs: RunInputs): Promise<void> {
     core.info(`Published: ${published.length}, skipped: ${skipped.length}, failed: ${failed.length}`);
 
     if (failed.length > 0) {
-        throw new Error(`${failed.length} publish(es) failed`);
+        const list = failed.map(f => `${f.name}@${f.version} → ${registryHost(f.registry)}`).join(', ');
+        throw new Error(`${failed.length} publish(es) failed: ${list}`);
     }
 }
