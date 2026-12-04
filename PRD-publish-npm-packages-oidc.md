@@ -1,7 +1,7 @@
 # PRD — tokenless (OIDC) publishing and failure logging for `publish-npm-packages`
 
-**Status:** Draft. The decisions were grilled with the owner on 2026-12-04 (§11). Spikes S1, S2 and S4
-are open.
+**Status:** In progress. The decisions were grilled with the owner on 2026-12-04 (§11). Spikes S1, S2
+and S4 are done (§6.5).
 **Author:** Pieterjan De Clippel
 **Date:** 2026-12-04
 **Repo:** `MintPlayer/github-actions`
@@ -24,8 +24,9 @@ The four steps in #14 stand. The investigation adds three things the issue does 
    `ENEEDAUTH`/`E404`, which is quieter than the expired token in #14. The action warns up front when
    trusted publishing cannot work, and it attaches a hint naming the facts to check to every tokenless
    failure.
-2. **npm's error may not reach `e.message` at all.** The bundled library keeps only npm's stderr, and
-   it runs npm with `--json`. Spike S2 settles where the reason actually lands.
+2. **npm's error reaches `e.message`, but buried.** The bundled library keeps only npm's stderr and runs
+   npm with `--json`. S2 measured that npm still writes its `npm error` lines to stderr. The action
+   extracts those lines and drops the rest (§5.2).
 3. **"Tag a release" has no machinery.** This action gets per-action tags, set by hand:
    `publish-npm-packages-v1.2.0` plus a moving `publish-npm-packages-v1`, which callers pin. Automating
    them needs versioning-action to learn GitHub Actions; that is filed as
@@ -207,9 +208,13 @@ The `core.error` lives in the `catch` of `publishOne` (`publish.ts:53-71`), not 
 `main.ts`. Each error then sits in the log next to that package's own lines, and it appears even when
 the run dies later.
 
-The message is npm's reason as S2 finds it. If stderr carries `npm error code …` plus the summary,
-`e.message` minus the library's `Call to "npm publish" exited with non-zero exit code N` prefix is
-enough. If the reason is only in the `--json` stdout, S2 picks one of the options it lists.
+The message is npm's reason, extracted from `e.message` (S2). The library's message is
+`Call to "npm publish" exited with non-zero exit code N` followed by npm's stderr:
+`npm notice` lines, then `npm error code <CODE>`, the summary and detail lines, and
+`npm error A complete log of this run can be found in: <path>`. The action keeps the `npm error` lines
+without their prefix and turns `code X` into an `X: ` prefix on the summary. It drops the
+`A complete log …` line, because that path on the runner is gone once the job ends. A message with no
+`npm error` line, such as the library's own errors or a network failure, is passed through whole.
 
 The GitHub UI caps the number of annotations it shows per step. The log lines are complete
 regardless, and the `setFailed` line lists every failure.
@@ -345,9 +350,42 @@ the 12 under `dist/libs` and `mintplayer-ng-bootstrap-snippets`. Then check that
 versions carry provenance; if they do, `repository.url` already passed npm's check.
 **Exit:** every package matches, or the §8 commit fixes the mismatches. Timebox: 30 min.
 
-### 6.5 Spike results
+### 6.5 Spike results (2026-12-04)
 
-*(filled in as each spike lands)*
+**S1 — the runner has what OIDC needs.** The actions/runner-images README for `ubuntu-26.04`, image
+20261122.9.1 (last changed 2026-11-27), lists Node.js 24.22.3 and npm 11.19.1, both above the minimums
+(npm 11.5.1, Node 22.14.0). The README also confirms that `ubuntu-latest` moved to 26.04 in November
+2026. Run 47317079738 ran on the slightly newer 20261129.15.1. **§8 needs no `setup-node`.**
+
+**S2 — npm's reason is in `e.message`; nothing needs a fallback.** Setup:
+- the bundled `@jsdevtools/npm-publish` 4.1.5;
+- local npm 11.12.1 on Node 24.15.0;
+- Verdaccio 6.11.4 on `localhost:4873`, with `@locked/*` publishable only by `alice`;
+- `strategy: 'all'`, `provenance: false`.
+
+Every failure threw `NpmCallError`, with no `code` property. Its message:
+
+| Case | `e.message` after the `Call to "npm publish" exited with non-zero exit code 1` line |
+|---|---|
+| no token | `npm error code ENEEDAUTH` / `npm error need auth This command requires you to be logged in to http://localhost:4873/` / `npm error need auth You need to authorize this machine using \`npm adduser\`` / `npm error A complete log of this run can be found in: …` |
+| `token: ""` | identical to no token. The empty `${NODE_AUTH_TOKEN}` expands cleanly; there is no config error. |
+| bad token | `npm notice Publishing to … with tag latest and public access` / `npm error code E401` / `npm error Unable to authenticate, your authentication token seems to be invalid.` / `npm error To correct this please try logging in again with:` / `npm error   npm login` / `npm error A complete log …` |
+| no publish rights | `npm notice Publishing to …` / `npm error code E403` / `npm error 403 403 Forbidden - PUT http://localhost:4873/@locked%2fthing - user bob is not allowed to publish package @locked/thing` / `npm error 403 In most cases, …` / `npm error A complete log …` |
+| `dry-run`, no token | **succeeds** (`type: initial`, `dryRun: true`); stderr only warns `This command requires you to be logged in to … (dry-run)` |
+
+The `--json` stdout carries the same error as `{ error: { code, summary, detail } }`, but the library
+puts stdout into `core.debug` only. These messages are M4's fixtures. A republish conflict could not
+be provoked: with `strategy: 'all'`, the library's `npm view` pre-check skips a version that already
+exists, so `EPUBLISHCONFLICT` only occurs in a race, and the existing `skipDuplicate` path is
+unchanged.
+
+**S4 — mintplayer-ng-bootstrap is ready.** Every package published from `publish-master.yml` has
+`repository.url` set to exactly `https://github.com/MintPlayer/mintplayer-ng-bootstrap`: the 12 under
+`dist/libs` and `mintplayer-ng-bootstrap-snippets`. On every one, the latest npmjs version carries SLSA
+provenance (`https://slsa.dev/provenance/v1`), so npm has already accepted that URL. **§8 needs no
+`package.json` changes.** As of 2026-12-04, the five versions from §1.2 are still missing on npmjs.
+The latest there are `ui-core@1.10.0`, `ng-bootstrap@22.35.0`, `react-bootstrap@19.33.0`,
+`vue-bootstrap@3.34.0` and `web-components@3.8.0`.
 
 ## 7. Implementation plan
 
@@ -398,9 +436,9 @@ executes the workflow file of its original commit (`a6d1d7d` for run 47317079738
 | `publish-master.yml:313` (`publish-libs`), `:348` (`publish-snippets`) | `@b08fbdd…` → `@publish-npm-packages-v1` |
 | `publish-master.yml:318`, `:353` | drop `"token": "${{ secrets.PUBLISH_TO_NPMJS }}"` from the npmjs entry |
 | `pull-request.yml:372`, `:382` | `@b08fbdd…` → `@publish-npm-packages-v1` |
-| `pull-request.yml:378`, `:388` | drop the token. These are dry-runs (S2), and fork pull requests, whose secret is empty, stop failing validation. |
-| both publish jobs | `actions/setup-node` with Node 24, **only if** S1 finds npm < 11.5.1 |
-| package `repository.url` | fix only if S4 finds a mismatch |
+| `pull-request.yml:378`, `:388` | drop the token. These are dry-runs, which S2 showed stay green without one, and fork pull requests, whose secret is empty, stop failing validation. |
+
+There is no `setup-node` (S1) and no `package.json` change (S4).
 
 The `publish-master` run of that commit is acceptance #2. Whether it also republishes the five versions
 missing from npmjs (§1.2) depends on versioning-action's plan for a commit that only touches workflows.
@@ -416,7 +454,7 @@ Check npmjs after the run.
 | npm on the runner does not override the library's empty `_authToken`. This was read from npm/cli `main`, not the 11.x release that runs. | The §8 run shows it, and the logs say why. The fallback is §3's "Doing the OIDC exchange in the action", with a fresh token meanwhile. |
 | The first tokenless publish is a production release (no canary, Q4) | A failure is no worse than today, where npmjs is already missing five versions, and it is now explained |
 | An empty or deleted secret silently becomes tokenless | §5.3 warnings; §5.5 documents it |
-| The runner's npm is older than 11.5.1 (`ubuntu-24.04` ships 10.9.9) | S1; the npm version is now logged; a warning |
+| A caller's runner has npm older than 11.5.1. `ubuntu-24.04` ships 10.9.9; `ubuntu-26.04` (`ubuntu-latest`) is fine (S1). | The npm version is now logged, and the action warns |
 | `-v1` is not moved after a release, so callers stay on the old version | The three-step release in §5.6; MintPlayer.Spark#747 automates it |
 | The trusted publisher names the wrong workflow file (reusable workflows) | Docs say "the caller's file"; the hint prints the file from `GITHUB_WORKFLOW_REF` |
 | A new trusted-publisher config may expire unused within about two days (one research source; unverified) | If the §8 run fails at the token exchange, check the npmjs settings first |
