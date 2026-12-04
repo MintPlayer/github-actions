@@ -19,7 +19,7 @@ inputs:
       job, npm >= 11.5.1 on PATH (Node 24 ships it), a GitHub-hosted runner, and a
       trusted publisher per package on npmjs naming this repository and the
       workflow file (the caller's, for a reusable workflow). GitHub Packages has no
-      trusted publishing: pass "${{ github.token }}" there.
+      trusted publishing: pass the job's github.token as its token.
     required: true
   order:
     description: |

@@ -136,7 +136,9 @@ registry) status in the step summary.
 ### Versions
 This action is tagged on its own: `publish-npm-packages-v1.2.0` and so on are immutable, and
 `publish-npm-packages-v1` moves to the newest 1.x release. `publish-npm-packages-v1.1.0` marks
-`b08fbdd`, the commit callers used to pin. The repository-wide tags of 2023 (`v1`, `v1.0.4`–`v1.0.10`,
+`b08fbdd`, the commit callers used to pin. `publish-npm-packages-v1.2.0` does not load: an input
+description held a `${{ }}` expression, which the runner rejects at "Set up job" (#17). The test
+`src/action-metadata.test.ts` now catches that in every `action.yml`. The repository-wide tags of 2023 (`v1`, `v1.0.4`–`v1.0.10`,
 `v2`, `v3`) were deleted on 2026-12-04; nothing in the MintPlayer organization pinned them.
 
 ### Inputs
