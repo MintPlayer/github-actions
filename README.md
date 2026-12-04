@@ -119,18 +119,28 @@ registry) status in the step summary.
 
 ### Usage
 
-    - uses: MintPlayer/github-actions/publish-npm-packages@main
-      with:
-        folder: dist/libs
-        registries: |
-          [
-            { "url": "https://registry.npmjs.org", "token": "${{ secrets.PUBLISH_TO_NPMJS }}" },
-            { "url": "https://npm.pkg.github.com", "token": "${{ github.token }}" }
-          ]
+    permissions:
+      contents: read
+      packages: write     # the GitHub Packages entry
+      id-token: write     # trusted publishing on npmjs (and provenance)
+    steps:
+      - uses: MintPlayer/github-actions/publish-npm-packages@publish-npm-packages-v1
+        with:
+          folder: dist/libs
+          registries: |
+            [
+              { "url": "https://registry.npmjs.org" },
+              { "url": "https://npm.pkg.github.com", "token": "${{ github.token }}" }
+            ]
+
+### Versions
+This action is tagged on its own, apart from the repository-wide `v1.0.x` tags:
+`publish-npm-packages-v1.2.0` and so on are immutable, and `publish-npm-packages-v1` moves to the
+newest 1.x release. `publish-npm-packages-v1.1.0` marks `b08fbdd`, the commit callers used to pin.
 
 ### Inputs
 - `folder` (required) — folder to scan recursively for `package.json`.
-- `registries` (required) — JSON array of `{ url, token, access?, skipDuplicate?, provenance? }`.
+- `registries` (required) — JSON array of `{ url, token?, access?, skipDuplicate?, provenance? }`.
 - `order` (optional) — JSON array-of-arrays of package-name globs to override the
   computed topological order.
 - `concurrency` (optional, default `4`) — max packages published in parallel per wave.
@@ -138,3 +148,31 @@ registry) status in the step summary.
 
 `provenance` defaults to `true` on `https://registry.npmjs.org` and `false`
 elsewhere (GitHub Packages does not currently accept Sigstore provenance).
+
+### Publishing without a token (npm trusted publishing)
+Leave `token` out (or pass `null` or `""`) and npm authenticates itself: it exchanges the
+job's OIDC token for a short-lived publish token. On registry.npmjs.org that needs:
+
+- `permissions: id-token: write` on the job; for a reusable workflow, on the caller and
+  the callee;
+- npm 11.5.1 or newer and Node 22.14.0 or newer on `PATH`. `ubuntu-latest` (26.04) ships
+  npm 11.19; on older images use `actions/setup-node` with `node-version: 24`;
+- a trusted publisher per package on npmjs, naming this repository and the workflow file
+  (the caller's file when the job is in a reusable workflow);
+- `repository.url` in each `package.json` matching the repository exactly;
+- a GitHub-hosted runner.
+
+A trusted publisher is configured on a package's own settings page, so a package's very
+first publish needs a token or a human. GitHub Packages has no trusted publishing: keep
+`"token": "${{ github.token }}"` there.
+
+npm logs its own trusted-publishing failures only at `verbose` level. So the action logs
+the npm version it finds, warns up front when a tokenless npmjs entry cannot work (no
+`id-token` permission, npm too old), and adds to every tokenless failure the repository and
+workflow file the trusted publisher must name. A dry-run needs no token at all.
+
+### Failures
+Each failed publish is logged as an error annotation titled `<name>@<version> → <registry>`
+with npm's own reason, for example `E401: Unable to authenticate, your authentication token
+seems to be invalid.`. The step fails at the end with the list of failed publishes; the
+`failed` output and the step summary carry the same reasons.
